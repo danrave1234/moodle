@@ -238,6 +238,85 @@ final class gradelib_test extends \advanced_testcase {
     }
 
     /**
+     * The ad-hoc task waits while another process holds the regrade lock for the course, then regrades and releases it.
+     */
+    public function test_grade_regrade_final_grades_task_waits_for_course_lock(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        // The database record lock factory gives a separate lock to each get_lock() call, even in one process,
+        // so the lock held below acts like a regrade running in another process.
+        $CFG->lock_factory = '\core\lock\db_record_lock_factory';
+
+        $course = $this->getDataGenerator()->create_course();
+        $user = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($user->id, $course->id, 'student');
+        $this->getDataGenerator()->create_grade_item(['courseid' => $course->id]);
+        $courseitem = \grade_item::fetch_course_item($course->id);
+        $courseitem->force_regrading();
+
+        $task = \core_course\task\regrade_final_grades::create($course->id);
+        $task->set_id(\core\task\manager::queue_adhoc_task($task));
+        $task->initialise_stored_progress();
+
+        // Another process holds the lock. It expires after one second, as if that regrade had finished.
+        $lockfactory = \core\lock\lock_config::get_lock_factory('core_grades_regrade');
+        $otherlock = $lockfactory->get_lock('course_' . $course->id, 0, 1);
+        $this->assertNotFalse($otherlock);
+
+        $this->expectOutputRegex('/Regrade complete/');
+        $start = time();
+        $task->execute();
+        $waited = time() - $start;
+        $otherlock->release();
+
+        // The task only regraded once the other lock was gone, and it completed.
+        $this->assertGreaterThanOrEqual(1, $waited);
+        $this->assertEquals(0, $DB->get_field('grade_items', 'needsupdate', ['id' => $courseitem->id]));
+
+        // The regrade released its lock.
+        $lock = $lockfactory->get_lock('course_' . $course->id, 0);
+        $this->assertNotFalse($lock);
+        $lock->release();
+    }
+
+    /**
+     * Outside the ad-hoc task, a full regrade does not wait while another process holds the regrade lock for the course.
+     */
+    public function test_grade_regrade_final_grades_skips_while_course_is_locked(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $CFG->lock_factory = '\core\lock\db_record_lock_factory';
+
+        $course = $this->getDataGenerator()->create_course();
+        $user = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($user->id, $course->id, 'student');
+        $this->getDataGenerator()->create_grade_item(['courseid' => $course->id]);
+        $courseitem = \grade_item::fetch_course_item($course->id);
+        $courseitem->force_regrading();
+
+        // Another process holds the lock, without expiry.
+        $lockfactory = \core\lock\lock_config::get_lock_factory('core_grades_regrade');
+        $otherlock = $lockfactory->get_lock('course_' . $course->id, 0);
+        $this->assertNotFalse($otherlock);
+
+        // The regrade returns without touching the grades: the other process updates them.
+        $this->assertTrue(grade_regrade_final_grades($course->id));
+        $this->assertEquals(1, $DB->get_field('grade_items', 'needsupdate', ['id' => $courseitem->id]));
+
+        // Once the other process is done, the next regrade runs and releases its lock.
+        $otherlock->release();
+        $this->assertTrue(grade_regrade_final_grades($course->id));
+        $this->assertEquals(0, $DB->get_field('grade_items', 'needsupdate', ['id' => $courseitem->id]));
+        $lock = $lockfactory->get_lock('course_' . $course->id, 0);
+        $this->assertNotFalse($lock);
+        $lock->release();
+    }
+
+    /**
      * Tests for the grade_get_date_for_user_grade function.
      *
      * @param \stdClass $grade
