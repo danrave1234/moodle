@@ -238,6 +238,45 @@ final class gradelib_test extends \advanced_testcase {
     }
 
     /**
+     * A full regrade waits while another process holds the regrade lock for the course, and releases the lock when done.
+     */
+    public function test_grade_regrade_final_grades_waits_for_course_lock(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        // The database record lock factory gives a separate lock to each get_lock() call, even in one process,
+        // so the lock held below acts like a regrade running in another process.
+        $CFG->lock_factory = '\core\lock\db_record_lock_factory';
+
+        $course = $this->getDataGenerator()->create_course();
+        $user = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($user->id, $course->id, 'student');
+        $this->getDataGenerator()->create_grade_item(['courseid' => $course->id]);
+        $courseitem = \grade_item::fetch_course_item($course->id);
+        $courseitem->force_regrading();
+
+        // Another process holds the lock. It expires after one second, as if that regrade had finished.
+        $lockfactory = \core\lock\lock_config::get_lock_factory('core_grades_regrade');
+        $otherlock = $lockfactory->get_lock('course_' . $course->id, 0, 1);
+        $this->assertNotFalse($otherlock);
+
+        $start = time();
+        $this->assertTrue(grade_regrade_final_grades($course->id));
+        $waited = time() - $start;
+        $otherlock->release();
+
+        // The regrade only ran once the other lock was gone, and it completed.
+        $this->assertGreaterThanOrEqual(1, $waited);
+        $this->assertEquals(0, $DB->get_field('grade_items', 'needsupdate', ['id' => $courseitem->id]));
+
+        // The regrade released its lock.
+        $lock = $lockfactory->get_lock('course_' . $course->id, 0);
+        $this->assertNotFalse($lock);
+        $lock->release();
+    }
+
+    /**
      * Tests for the grade_get_date_for_user_grade function.
      *
      * @param \stdClass $grade
