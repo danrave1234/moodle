@@ -1158,6 +1158,7 @@ function grade_recover_history_grades($userid, $courseid) {
  * @param \core\progress\base $progress If provided, will be used to update progress on this long operation.
  * @param bool $async If true, and we are recalculating an entire course's grades, defer processing to an ad-hoc task.
  * @return array|true true if ok, array of errors if problems found. Grade item id => error message
+ * @throws \moodle_exception if another full regrade of the course does not finish within 60 seconds
  */
 function grade_regrade_final_grades($courseid, $userid=null, $updated_item=null, $progress=null, bool $async = false) {
     // This may take a very long time and extra memory.
@@ -1213,6 +1214,26 @@ function grade_regrade_final_grades($courseid, $userid=null, $updated_item=null,
             }
             $regradecache->set($courseid, true);
             return true;
+        }
+
+        // Only one full regrade of a course can run at a time. Two at once (for example the ad-hoc task
+        // and a page that calls grade_get_grades()) can both insert the same missing grade_grades row,
+        // and one of them then fails with a duplicate key error.
+        static $lockedcourses = [];
+        if (empty($lockedcourses[$courseid])) {
+            $lockfactory = \core\lock\lock_config::get_lock_factory('core_grades_regrade');
+            if (!$lock = $lockfactory->get_lock('course_' . $courseid, 60)) {
+                throw new \moodle_exception('generalexceptionmessage', 'error', '', get_string('locktimeout'));
+            }
+            $lockedcourses[$courseid] = true;
+            try {
+                // Start again with the lock held: if another process finished the regrade while
+                // we were waiting, the course item no longer needs an update and nothing is done.
+                return grade_regrade_final_grades($courseid, null, $updated_item, $progress);
+            } finally {
+                unset($lockedcourses[$courseid]);
+                $lock->release();
+            }
         }
     }
 
