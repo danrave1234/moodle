@@ -1157,7 +1157,9 @@ function grade_recover_history_grades($userid, $courseid) {
  * @param object $updated_item Optional grade item to be marked for regrading. It is required if $userid is set.
  * @param \core\progress\base $progress If provided, will be used to update progress on this long operation.
  * @param bool $async If true, and we are recalculating an entire course's grades, defer processing to an ad-hoc task.
- * @return array|true true if ok, array of errors if problems found. Grade item id => error message
+ * @return array|true true if ok, array of errors if problems found. Grade item id => error message.
+ *     A full regrade also returns true without regrading when another process is regrading the course.
+ * @throws \moodle_exception in the ad-hoc task, if another full regrade of the course does not finish within 60 seconds
  */
 function grade_regrade_final_grades($courseid, $userid=null, $updated_item=null, $progress=null, bool $async = false) {
     // This may take a very long time and extra memory.
@@ -1214,8 +1216,57 @@ function grade_regrade_final_grades($courseid, $userid=null, $updated_item=null,
             $regradecache->set($courseid, true);
             return true;
         }
+
+        // Only one full regrade of a course can run at a time. Two at once (for example the ad-hoc task
+        // and a page that calls grade_get_grades()) can both insert the same missing grade_grades row,
+        // and one of them then fails with a duplicate key error.
+        // The ad-hoc task waits for the lock, and fails if it does not get it, so that it is retried.
+        // Other callers, such as pages, do not wait: the process that holds the lock updates the grades.
+        $istask = $progress instanceof \core\progress\stored;
+        $lockfactory = \core\lock\lock_config::get_lock_factory('core_grades_regrade');
+        $lock = $lockfactory->get_lock('course_' . $courseid, $istask ? 60 : 0);
+        if (!$lock) {
+            if ($istask) {
+                throw new \moodle_exception('locktimeout', 'moodle');
+            }
+            return true;
+        }
+        try {
+            // Another process may have finished the regrade while we were waiting for the lock.
+            if (!grade_item::fetch_course_item($courseid)->needsupdate) {
+                if ($istask) {
+                    // The stored progress must still be completed, as the regrade was done elsewhere.
+                    $progress->start_progress(get_string('recalculatinggrades', 'grades'));
+                    $progress->end_progress();
+                }
+                return true;
+            }
+            return grade_regrade_grade_items($courseid, null, $updated_item, $progress);
+        } finally {
+            $lock->release();
+        }
     }
 
+    return grade_regrade_grade_items($courseid, $userid, $updated_item, $progress);
+}
+
+/**
+ * Regrades the grade items of a course for grade_regrade_final_grades(), which checks first whether it is needed.
+ *
+ * Do not call it directly: use grade_regrade_final_grades().
+ *
+ * @param int $courseid The course ID
+ * @param int|null $userid If specified, only regrade the grades of this user
+ * @param object|null $updateditem The grade item that was updated, required if $userid is set
+ * @param \core\progress\base $progress Used to update progress on this long operation
+ * @return array|true true if ok, array of errors if problems found. Grade item id => error message
+ */
+function grade_regrade_grade_items(
+    int $courseid,
+    ?int $userid,
+    ?object $updateditem,
+    \core\progress\base $progress,
+): array|bool {
     // Categories might have to run some processing before we fetch the grade items.
     // This gives them a final opportunity to update and mark their children to be updated.
     // We need to work on the children categories up to the parent ones, so that, for instance,
@@ -1242,8 +1293,10 @@ function grade_regrade_final_grades($courseid, $userid=null, $updated_item=null,
     $depends_on = array();
 
     foreach ($grade_items as $gid=>$gitem) {
-        if ((!empty($updated_item) and $updated_item->id == $gid) ||
-                $gitem->is_course_item() || $gitem->is_category_item() || $gitem->is_calculated()) {
+        if (
+            (!empty($updateditem) && $updateditem->id == $gid) ||
+            $gitem->is_course_item() || $gitem->is_category_item() || $gitem->is_calculated()
+        ) {
             $grade_items[$gid]->needsupdate = 1;
         }
 
@@ -1297,11 +1350,11 @@ function grade_regrade_final_grades($courseid, $userid=null, $updated_item=null,
             // if they would have been regraded. We don't need to regrade items which dependants (not only the direct ones
             // but any dependant in the cascade) have not been updated.
 
-            // If $updated_item was specified we discard the grade items that do not depend on it or on any grade item that
-            // depend on $updated_item.
+            // If $updateditem was specified we discard the grade items that do not depend on it or on any grade item that
+            // depend on $updateditem.
 
             // Here we check to see if the direct decendants are marked as updated.
-            if (!empty($updated_item) && $gid != $updated_item->id && !in_array($updated_item->id, $depends_on[$gid])) {
+            if (!empty($updateditem) && $gid != $updateditem->id && !in_array($updateditem->id, $depends_on[$gid])) {
 
                 // We need to ensure that none of this item's dependencies have been updated.
                 // If we find that one of the direct decendants of this grade item is marked as updated then this
