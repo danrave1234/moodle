@@ -368,72 +368,154 @@ const enableTooltips = (rootElement = document) => {
  * Make every Bootstrap tooltip on the page hoverable and dismissible (WCAG 2.2 SC 1.4.13 Content on Hover or Focus).
  *
  * Bootstrap hides a tooltip as soon as the pointer leaves its trigger, so the pointer cannot be moved onto the tooltip.
- * While the pointer is on a tooltip, or crossing the gap between the trigger and the tooltip, the hide is cancelled;
- * the tooltip is hidden once the pointer moves elsewhere. Escape hides every shown tooltip without moving the focus.
+ * When the pointer leaves a trigger towards its tooltip, the mouseout event is held back from Bootstrap, so Bootstrap
+ * still treats the trigger as hovered. The event is passed on once the pointer moves anywhere else, or the trigger is
+ * hidden, and Bootstrap then hides the tooltip as usual (keeping it while the trigger has focus, and after any hide
+ * delay). Hiding a tooltip from code is not affected. A tooltip whose trigger is hidden is hidden too, and a trigger
+ * that moves away from a pointer that stays still gets the mouseout event that browsers do not always send. Escape
+ * hides every shown tooltip without moving the focus.
  *
  * This applies to all tooltips, wherever they are created.
  */
 const enableHoverableTooltips = () => {
     // The tooltip element of each trigger whose tooltip is in the page.
     const shownTooltips = new Map();
+    // The mouseout event held back while the pointer is on a tooltip: {trigger, tooltip, event}.
+    let held = null;
+    // The animation frame request of the check below, while any tooltip is shown.
+    let frame = null;
+    // The mouseout events passed on by this code, which must reach Bootstrap.
+    const passedOn = new WeakSet();
     // The last known pointer position, or null if unknown.
     let pointer = null;
-    // The trigger whose tooltip is kept shown because the pointer is on it.
-    let heldTrigger = null;
-    // Set while this code hides a tooltip, so that the hide is not cancelled.
-    let dismissing = false;
+    // Whether the pointer moved since the last check, and the triggers that were under it then.
+    let pointerMoved = false;
+    const underPointer = new Set();
 
     const isInside = (rect, x, y) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 
+    const isShown = element => element.isConnected && (element.checkVisibility
+        ? element.checkVisibility({checkVisibilityCSS: true, visibilityProperty: true})
+        : element.getClientRects().length > 0);
+
     /**
-     * Whether the pointer is on the tooltip, or between the trigger and the tooltip.
+     * Whether a point is on the tooltip, or on the strip that joins the tooltip to its trigger.
+     *
+     * The strip is only as wide as the part where the trigger and the tooltip face each other, so it does not reach a
+     * neighbouring trigger. It also covers the trigger's own box, including the corners outside a rounded border.
      *
      * @param {HTMLElement} trigger
      * @param {HTMLElement} tooltip
+     * @param {number} x
+     * @param {number} y
      * @returns {boolean}
      */
-    const isPointerOnTooltip = (trigger, tooltip) => {
-        if (!tooltip.isConnected) {
-            return false;
-        }
-        if (tooltip.matches(':hover')) {
-            // The browser keeps this up to date even when the page scrolls without the pointer moving.
+    const isOnTooltipPath = (trigger, tooltip, x, y) => {
+        const triggerRect = trigger.getBoundingClientRect();
+        const tooltipRect = tooltip.getBoundingClientRect();
+        if (isInside(tooltipRect, x, y)) {
             return true;
         }
-        if (!pointer) {
-            return false;
-        }
-        const triggerRect = trigger.getBoundingClientRect();
-        if (isInside(triggerRect, pointer.x, pointer.y)) {
-            // Bootstrap itself keeps the tooltip while the pointer is on the trigger, so a hide now was requested on purpose.
-            return false;
-        }
-        // The smallest rectangle around both the trigger and the tooltip includes the gap between them.
-        const tooltipRect = tooltip.getBoundingClientRect();
-        const area = {
+        const sideBySide = tooltipRect.right <= triggerRect.left || tooltipRect.left >= triggerRect.right;
+        const strip = sideBySide ? {
             left: Math.min(triggerRect.left, tooltipRect.left),
             right: Math.max(triggerRect.right, tooltipRect.right),
+            top: Math.max(triggerRect.top, tooltipRect.top),
+            bottom: Math.min(triggerRect.bottom, tooltipRect.bottom),
+        } : {
+            left: Math.max(triggerRect.left, tooltipRect.left),
+            right: Math.min(triggerRect.right, tooltipRect.right),
             top: Math.min(triggerRect.top, tooltipRect.top),
             bottom: Math.max(triggerRect.bottom, tooltipRect.bottom),
         };
-        return isInside(area, pointer.x, pointer.y);
+        return isInside(strip, x, y);
     };
 
-    const hideTooltip = (trigger) => {
-        if (heldTrigger === trigger) {
-            heldTrigger = null;
-        }
-        const instance = Bootstrap.Tooltip.getInstance(trigger);
-        if (!instance) {
-            // The tooltip was disposed.
-            shownTooltips.delete(trigger);
+    /**
+     * Stop holding the mouseout event back.
+     *
+     * @param {boolean} passOn Whether to pass the event on; false when the pointer is back on the trigger.
+     */
+    const release = (passOn = true) => {
+        if (!held) {
             return;
         }
-        dismissing = true;
-        try {
-            instance.hide();
-        } finally {
-            dismissing = false;
+        const {trigger, event} = held;
+        held = null;
+        if (!passOn) {
+            return;
+        }
+        const relatedTarget = pointer ? document.elementFromPoint(pointer.x, pointer.y) : null;
+        const mouseout = new MouseEvent('mouseout', {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            clientX: pointer?.x ?? event.clientX,
+            clientY: pointer?.y ?? event.clientY,
+            relatedTarget,
+        });
+        passedOn.add(mouseout);
+        (event.target.isConnected ? event.target : trigger).dispatchEvent(mouseout);
+    };
+
+    /**
+     * Check the held tooltip against the pointer position, after the pointer, the page or the trigger has changed.
+     *
+     * @param {Element|null} target The element under the pointer, if known.
+     */
+    const checkHeld = (target = null) => {
+        if (!held) {
+            return;
+        }
+        if (target && held.trigger.contains(target)) {
+            // Back on the trigger, which Bootstrap still treats as hovered.
+            release(false);
+        } else if (!isShown(held.trigger) || !held.tooltip.isConnected) {
+            release();
+        } else if (!held.tooltip.matches(':hover')
+                && (!pointer || !isOnTooltipPath(held.trigger, held.tooltip, pointer.x, pointer.y))) {
+            release();
+        }
+    };
+
+    /**
+     * Check the shown tooltips on every frame while there are any: a trigger or the page can move, or a trigger can be
+     * hidden, while the pointer stays still.
+     */
+    const watchTooltips = () => {
+        frame = null;
+        checkHeld();
+        shownTooltips.forEach((tooltip, trigger) => {
+            const instance = Bootstrap.Tooltip.getInstance(trigger);
+            if (!instance || !tooltip.isConnected) {
+                // Disposed or removed without the hidden event.
+                shownTooltips.delete(trigger);
+                underPointer.delete(trigger);
+            } else if (!isShown(trigger)) {
+                instance.hide();
+            } else if (trigger !== held?.trigger && pointer) {
+                const under = isInside(trigger.getBoundingClientRect(), pointer.x, pointer.y);
+                if (!under && !pointerMoved && underPointer.has(trigger)) {
+                    // The trigger moved away from the pointer.
+                    trigger.dispatchEvent(new MouseEvent('mouseout', {
+                        bubbles: true,
+                        cancelable: true,
+                        view: window,
+                        clientX: pointer.x,
+                        clientY: pointer.y,
+                        relatedTarget: document.elementFromPoint(pointer.x, pointer.y),
+                    }));
+                }
+                if (under) {
+                    underPointer.add(trigger);
+                } else {
+                    underPointer.delete(trigger);
+                }
+            }
+        });
+        pointerMoved = false;
+        if (shownTooltips.size) {
+            frame = requestAnimationFrame(watchTooltips);
         }
     };
 
@@ -442,59 +524,59 @@ const enableHoverableTooltips = () => {
         const tooltip = document.getElementById(e.target.getAttribute('aria-describedby'));
         if (tooltip) {
             shownTooltips.set(e.target, tooltip);
+            if (!frame) {
+                frame = requestAnimationFrame(watchTooltips);
+            }
         }
     }, true);
 
     document.addEventListener('hidden.bs.tooltip', e => {
         shownTooltips.delete(e.target);
-        if (heldTrigger === e.target) {
-            heldTrigger = null;
+        underPointer.delete(e.target);
+        if (held?.trigger === e.target) {
+            release();
         }
     });
 
-    document.addEventListener('hide.bs.tooltip', e => {
-        const tooltip = shownTooltips.get(e.target);
-        if (dismissing || !tooltip || !isPointerOnTooltip(e.target, tooltip)) {
+    // Capture phase, so that the event can be held back before it reaches Bootstrap's listeners.
+    document.addEventListener('mouseout', e => {
+        if (passedOn.has(e)) {
             return;
         }
-        e.preventDefault();
-        if (heldTrigger && heldTrigger !== e.target) {
-            hideTooltip(heldTrigger);
+        pointer = e.relatedTarget ? {x: e.clientX, y: e.clientY} : null;
+        if (held) {
+            checkHeld(e.relatedTarget);
+            return;
         }
-        heldTrigger = e.target;
-    });
+        if (!e.relatedTarget) {
+            // The pointer left the window.
+            return;
+        }
+        for (const [trigger, tooltip] of shownTooltips) {
+            if (!trigger.contains(e.target) || trigger.contains(e.relatedTarget)) {
+                continue;
+            }
+            if (isShown(trigger) && isOnTooltipPath(trigger, tooltip, e.clientX, e.clientY)) {
+                e.stopPropagation();
+                held = {trigger, tooltip, event: e};
+            }
+            return;
+        }
+    }, true);
 
     document.addEventListener('mousemove', e => {
         pointer = {x: e.clientX, y: e.clientY};
-        if (!heldTrigger) {
-            return;
-        }
-        const tooltip = shownTooltips.get(heldTrigger);
-        if (tooltip && isInside(heldTrigger.getBoundingClientRect(), pointer.x, pointer.y)) {
-            // Back on the trigger: Bootstrap handles the hover from here.
-            heldTrigger = null;
-        } else if (!tooltip || !isPointerOnTooltip(heldTrigger, tooltip)) {
-            hideTooltip(heldTrigger);
-        }
+        pointerMoved = true;
+        checkHeld(e.target);
     }, {passive: true});
 
-    // The pointer left the window.
-    document.addEventListener('mouseout', e => {
-        if (!e.relatedTarget && heldTrigger) {
-            pointer = null;
-            hideTooltip(heldTrigger);
-        }
-    });
-
-    // The pointer position is not updated while dragging, so do not rely on it.
-    document.addEventListener('dragstart', () => {
-        pointer = null;
-    });
+    // The pointer position is not updated while dragging.
+    document.addEventListener('dragstart', () => release());
 
     // Capture phase: menus and dialogs may stop Escape from reaching the document.
     document.addEventListener('keydown', e => {
         if (e.key === 'Escape') {
-            [...shownTooltips.keys()].forEach(hideTooltip);
+            [...shownTooltips.keys()].forEach(trigger => Bootstrap.Tooltip.getInstance(trigger)?.hide());
         }
     }, true);
 };
