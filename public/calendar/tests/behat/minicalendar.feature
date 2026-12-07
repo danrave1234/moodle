@@ -45,3 +45,15 @@ Feature: Open calendar popup
     And I am on homepage
     And I hover over today in the mini-calendar block
     And I should see "Today's event"
+
+  @javascript
+  Scenario: The pointer can move onto the day popover without closing it
+    Given the following "events" exist:
+      | name               | eventtype | timestart          |
+      | Hoverable event    | user      | ##today noon##     |
+    And I am on homepage
+    When I hover over today in the mini-calendar block
+    And I hover ".popover" "css_element"
+    Then I should see "Hoverable event" in the ".popover" "css_element"
+    And I hover "Full calendar" "link"
+    And ".popover" "css_element" should not exist
