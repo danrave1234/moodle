@@ -160,6 +160,17 @@ describe('EventListItem', () => {
         expect(screen.queryByTestId('badge')).not.toBeInTheDocument();
     });
 
+    it('keeps the activity name as the only heading, without the action button in a heading', async() => {
+        await renderItem(<EventListItem event={makeEvent({
+            action: {name: 'Add submission', url: '/action', itemcount: 0, actionable: true, showitemcount: false},
+        })} />);
+
+        const headings = screen.getAllByRole('heading');
+        expect(headings).toHaveLength(1);
+        expect(headings[0]).toHaveTextContent('Quiz 1');
+        expect(screen.getByRole('link', {name: 'Add submission'}).closest('h1, h2, h3, h4, h5, h6')).toBeNull();
+    });
+
     it('does not render the action button when the action is not actionable', async() => {
         await renderItem(<EventListItem event={makeEvent({
             action: {name: 'View', url: '/action', itemcount: 3, actionable: false, showitemcount: true},

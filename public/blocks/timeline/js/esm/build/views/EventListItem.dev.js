@@ -109,7 +109,7 @@ function EventListItem({ event, courseview = false }) {
             lineNumber: 84,
             columnNumber: 17
           }, this),
-          event.action?.actionable && /* @__PURE__ */ jsxDEV("div", { className: "d-flex timeline-action-button", children: /* @__PURE__ */ jsxDEV("h5", { className: "h6 event-action", children: /* @__PURE__ */ jsxDEV(
+          event.action?.actionable && /* @__PURE__ */ jsxDEV("div", { className: "d-flex timeline-action-button", children: /* @__PURE__ */ jsxDEV("div", { className: "h6 event-action", children: /* @__PURE__ */ jsxDEV(
             "a",
             {
               className: "list-group-item-action btn btn-outline-secondary btn-sm text-nowrap",

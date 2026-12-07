@@ -161,3 +161,12 @@ Feature: The timeline block allows users to see upcoming activities
     And I click on "Sort by dates" "link" in the "Timeline" "block"
     Then I should see "No in-progress courses" in the "Timeline" "block"
     And I should not see "Test choice 1"
+
+  Scenario: The action button of an item is not a heading
+    Given the following "activities" exist:
+      | activity | course | idnumber | name          | duedate      | assignsubmission_onlinetext_enabled |
+      | assign   | C2     | assign3  | Test assign 3 | ##tomorrow## | 1                                   |
+    When I log in as "student1"
+    Then "Add submission" "link" should exist in the "Timeline" "block"
+    And "Test assign 3" "heading" should exist in the "Timeline" "block"
+    And "Add submission" "heading" should not exist in the "Timeline" "block"
