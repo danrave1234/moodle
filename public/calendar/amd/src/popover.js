@@ -23,7 +23,95 @@
  */
 
 import {Popover} from 'bootstrap';
+import Pending from 'core/pending';
 import * as CalendarSelectors from 'core_calendar/selectors';
+
+/**
+ * How long to wait, in milliseconds, before hiding the popover when the pointer leaves the day link or the popover.
+ *
+ * This gives the pointer time to cross the gap between them, so that the popover can be hovered
+ * (WCAG 2.2 SC 1.4.13 Content on Hover or Focus).
+ *
+ * @type {number}
+ */
+const HIDE_DELAY = 300;
+
+/**
+ * Hides waiting for their delay, by day link.
+ *
+ * @type {Map<Element, {timer: number, pending: Pending}>}
+ */
+const delayedHides = new Map();
+
+/**
+ * Pointer listeners added to the popover elements, by day link.
+ *
+ * @type {Map<Element, {element: Element, enter: Function, leave: Function}>}
+ */
+const popoverElementListeners = new Map();
+
+/**
+ * Get the popover element shown for a day link.
+ *
+ * @param {Element} target The day link.
+ * @returns {Element|null}
+ */
+const getPopoverElement = (target) => {
+    const id = target.getAttribute('aria-describedby');
+    return id ? document.getElementById(id) : null;
+};
+
+/**
+ * Cancel a delayed hide of the popover of a day link.
+ *
+ * @param {Element} target The day link.
+ */
+const cancelDelayedHide = (target) => {
+    const delayedHide = delayedHides.get(target);
+    if (delayedHide) {
+        clearTimeout(delayedHide.timer);
+        delayedHides.delete(target);
+        delayedHide.pending.resolve();
+    }
+};
+
+/**
+ * Remove the pointer listeners from the popover element of a day link.
+ *
+ * @param {Element} target The day link.
+ */
+const removePopoverElementListeners = (target) => {
+    const listeners = popoverElementListeners.get(target);
+    if (listeners) {
+        listeners.element.removeEventListener('mouseenter', listeners.enter);
+        listeners.element.removeEventListener('mouseleave', listeners.leave);
+        popoverElementListeners.delete(target);
+    }
+};
+
+/**
+ * Keep the popover open while the pointer is over it, and hide it when the pointer leaves it.
+ *
+ * @param {Element} target The day link.
+ */
+const addPopoverElementListeners = (target) => {
+    const element = getPopoverElement(target);
+    const listeners = popoverElementListeners.get(target);
+    if (!element || (listeners && listeners.element === element)) {
+        return;
+    }
+    removePopoverElementListeners(target);
+
+    const enter = () => cancelDelayedHide(target);
+    const leave = (e) => {
+        if (!target.contains(e.relatedTarget)) {
+            hidePopoverAfterDelay(target);
+        }
+    };
+    element.addEventListener('mouseenter', enter);
+    element.addEventListener('mouseleave', leave);
+    popoverElementListeners.set(target, {element, enter, leave});
+};
 
 /**
  * Remove popover event listeners.
@@ -31,10 +119,57 @@ import * as CalendarSelectors from 'core_calendar/selectors';
  * @param {Element} target
  */
 const removePopoverListeners = (target) => {
-    target.removeEventListener('mouseleave', hidePopover);
+    cancelDelayedHide(target);
+    removePopoverElementListeners(target);
+    target.removeEventListener('mouseleave', handleMouseLeave);
     target.removeEventListener('focusout', hidePopover);
     target.removeEventListener('click', hidePopover);
     document.removeEventListener('keydown', handleEscapeKey);
+};
+
+/**
+ * Hide the popover of a day link at once.
+ *
+ * @param {Element} target The day link.
+ */
+const hidePopoverNow = (target) => {
+    Popover.getOrCreateInstance(target).hide();
+    removePopoverListeners(target);
+};
+
+/**
+ * Hide the popover of a day link after a delay, unless the pointer is then over the day link or the popover,
+ * or the day link has focus.
+ *
+ * @param {Element} target The day link.
+ */
+const hidePopoverAfterDelay = (target) => {
+    cancelDelayedHide(target);
+    const pending = new Pending('core_calendar/popover:hide');
+    const timer = setTimeout(() => {
+        delayedHides.delete(target);
+        const popoverElement = getPopoverElement(target);
+        const isHovered = target.matches(':hover') || (popoverElement && popoverElement.matches(':hover'));
+        if (!isHovered && !target.contains(document.activeElement)) {
+            hidePopoverNow(target);
+        }
+        pending.resolve();
+    }, HIDE_DELAY);
+    delayedHides.set(target, {timer, pending});
+};
+
+/**
+ * Handle the pointer leaving a day link.
+ *
+ * @param {MouseEvent} e
+ */
+const handleMouseLeave = (e) => {
+    const popoverElement = getPopoverElement(e.target);
+    if (popoverElement && popoverElement.contains(e.relatedTarget)) {
+        // The pointer moved straight onto the popover.
+        return;
+    }
+    hidePopoverAfterDelay(e.target);
 };
 
 /**
@@ -85,8 +220,17 @@ const showPopover = target => {
     }
 
     if (isPopoverAvailable(dateContainer)) {
+        // Show one popover at a time: hide the other ones that are waiting for their delay.
+        delayedHides.forEach((delayedHide, otherTarget) => {
+            if (otherTarget !== target) {
+                hidePopoverNow(otherTarget);
+            }
+        });
+        cancelDelayedHide(target);
+
         Popover.getInstance(target).show();
-        target.addEventListener('mouseleave', hidePopover);
+        addPopoverElementListeners(target);
+        target.addEventListener('mouseleave', handleMouseLeave);
         target.addEventListener('focusout', hidePopover);
         // Set up the hide function to the click event type.
         target.addEventListener('click', hidePopover);
@@ -102,7 +246,8 @@ const hidePopover = e => {
     }
     if (isPopoverConfigured.has(dateContainer)) {
         const isTargetActive = target.contains(document.activeElement);
-        const isTargetHover = target.matches(':hover');
+        const popoverElement = getPopoverElement(target);
+        const isTargetHover = target.matches(':hover') || (popoverElement && popoverElement.matches(':hover'));
 
         // Checks if a target element is clicked or pressed.
         const isTargetClicked = document.activeElement.contains(target);
