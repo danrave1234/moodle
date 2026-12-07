@@ -112,7 +112,7 @@ export default function EventListItem({event, courseview = false}: EventListItem
 
                 {event.action?.actionable && (
                     <div className="d-flex timeline-action-button">
-                        <h5 className="h6 event-action">
+                        <div className="h6 event-action">
                             <a
                                 className="list-group-item-action btn btn-outline-secondary btn-sm text-nowrap"
                                 href={event.action.url}
@@ -125,7 +125,7 @@ export default function EventListItem({event, courseview = false}: EventListItem
                                     </>
                                 )}
                             </a>
-                        </h5>
+                        </div>
                     </div>
                 )}
             </div>
