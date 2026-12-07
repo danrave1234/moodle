@@ -89,7 +89,7 @@
         </div>
         {{#action.actionable}}
         <div class="d-flex timeline-action-button">
-            <h5 class="h6 event-action">
+            <div class="h6 event-action">
                 <a class="list-group-item-action btn btn-outline-secondary btn-sm text-nowrap"
                     href="{{action.url}}">
                 {{{action.name}}}
@@ -98,7 +98,7 @@
                 <span class="visually-hidden">{{#str}} ariaactionitemcount, block_timeline, {{action.itemcount}} {{/str}}</span>
                 {{/action.showitemcount}}
                 </a>
-            </h5>
+            </div>
         </div>
         {{/action.actionable}}
     </div>
