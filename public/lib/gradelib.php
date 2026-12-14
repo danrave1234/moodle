@@ -1293,8 +1293,10 @@ function grade_regrade_grade_items(
     $depends_on = array();
 
     foreach ($grade_items as $gid=>$gitem) {
-        if ((!empty($updateditem) and $updateditem->id == $gid) ||
-                $gitem->is_course_item() || $gitem->is_category_item() || $gitem->is_calculated()) {
+        if (
+            (!empty($updateditem) && $updateditem->id == $gid) ||
+            $gitem->is_course_item() || $gitem->is_category_item() || $gitem->is_calculated()
+        ) {
             $grade_items[$gid]->needsupdate = 1;
         }
 
