@@ -134,10 +134,13 @@ if ($mform->is_cancelled()) {
 // output starts here
 $output = $PAGE->get_renderer('mod_workshop');      // workshop renderer
 echo $output->header();
+// Without secondary navigation the workshop name is the first heading, so the page heading goes one level below it.
+$headinglevel = 2;
 if (!$PAGE->has_secondary_navigation()) {
     echo $output->heading(format_string($workshop->name));
+    $headinglevel = 3;
 }
-echo $output->heading(get_string('assessedexample', 'workshop'), 3);
+echo $output->heading(get_string('assessedexample', 'workshop'), $headinglevel);
 
 $example = $workshop->get_example_by_id($example->id);     // reload so can be passed to the renderer
 echo $output->render($workshop->prepare_example_submission(($example)));

@@ -58,6 +58,6 @@ $mform = $strategy->get_assessment_form($workshop->editform_url(), 'preview');
 
 // output starts here
 echo $OUTPUT->header();
-echo $OUTPUT->heading(get_string('assessmentform', 'workshop'), 3);
+echo $OUTPUT->heading(get_string('assessmentform', 'workshop'), $PAGE->activityheader->get_heading_level());
 $mform->display();
 echo $OUTPUT->footer();
