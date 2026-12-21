@@ -78,7 +78,7 @@ if ($mform->is_cancelled()) {
 // Output starts here
 
 echo $OUTPUT->header();
-echo $OUTPUT->heading(get_string('pluginname', 'workshopform_' . $workshop->strategy), 3);
+echo $OUTPUT->heading(get_string('pluginname', 'workshopform_' . $workshop->strategy), 2);
 
 $mform->display();
 
