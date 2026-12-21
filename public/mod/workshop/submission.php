@@ -195,7 +195,7 @@ if (!$submission->id || $edit || $delete) {
 // Output starts here
 $output = $PAGE->get_renderer('mod_workshop');
 echo $output->header();
-echo $output->heading(get_string('mysubmission', 'workshop'), 3);
+echo $output->heading(get_string('mysubmission', 'workshop'), 2);
 
 // show instructions for submitting as thay may contain some list of questions and we need to know them
 // while reading the submitted answer

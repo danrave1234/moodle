@@ -75,10 +75,13 @@ $output = $PAGE->get_renderer('mod_workshop');
 echo $output->header();
 // Output the back button.
 echo $output->single_button($workshop->view_url(), get_string('back'), 'get', ['class' => 'mb-3']);
+// Without secondary navigation the workshop name is the first heading, so the page heading goes one level below it.
+$headinglevel = 2;
 if (!$PAGE->has_secondary_navigation()) {
     echo $output->heading(format_string($workshop->name));
+    $headinglevel = 3;
 }
-echo $output->heading(get_string('assessedexample', 'workshop'), 3);
+echo $output->heading(get_string('assessedexample', 'workshop'), $headinglevel);
 
 echo $output->render($workshop->prepare_example_submission($example));
 
