@@ -58,9 +58,11 @@ class actionbar implements renderable, templatable {
      * Export the data so it can be used as the context for a mustache template.
      *
      * @param renderer_base $output
-     * @return array The urlselect menu and the heading to be used
+     * @return array The urlselect menu, the heading to be used and its level
      */
     public function export_for_template(renderer_base $output): array {
+        global $PAGE;
+
         $allocators = \workshop::installed_allocators();
         $menu = [];
 
@@ -74,7 +76,8 @@ class actionbar implements renderable, templatable {
 
         return [
             'urlselect' => $urlselect->export_for_template($output),
-            'heading' => $menu[$this->currenturl->out(false)] ?? null
+            'heading' => $menu[$this->currenturl->out(false)] ?? null,
+            'headinglevel' => $PAGE->activityheader->get_heading_level(),
         ];
     }
 }
