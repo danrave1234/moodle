@@ -220,15 +220,18 @@ const showPopover = target => {
     }
 
     if (isPopoverAvailable(dateContainer)) {
-        // Show one popover at a time: hide the other ones that are waiting for their delay.
-        delayedHides.forEach((delayedHide, otherTarget) => {
+        // Show one popover at a time.
+        popoverElementListeners.forEach((listeners, otherTarget) => {
             if (otherTarget !== target) {
                 hidePopoverNow(otherTarget);
             }
         });
         cancelDelayedHide(target);
 
-        Popover.getInstance(target).show();
+        if (!getPopoverElement(target)) {
+            // Showing a popover that is already shown makes Bootstrap hide it.
+            Popover.getInstance(target).show();
+        }
         addPopoverElementListeners(target);
         target.addEventListener('mouseleave', handleMouseLeave);
         target.addEventListener('focusout', hidePopover);
@@ -248,6 +251,11 @@ const hidePopover = e => {
         const isTargetActive = target.contains(document.activeElement);
         const popoverElement = getPopoverElement(target);
         const isTargetHover = target.matches(':hover') || (popoverElement && popoverElement.matches(':hover'));
+
+        if (e.type === 'focusout' && isTargetHover) {
+            // The pointer keeps the popover open. Keep the listeners, so that it still hides when the pointer leaves.
+            return;
+        }
 
         // Checks if a target element is clicked or pressed.
         const isTargetClicked = document.activeElement.contains(target);
