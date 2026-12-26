@@ -28,6 +28,7 @@
     Context variables required for this template:
     * urlselect - The data object containing the required properties to render core/url_select.
     * heading - The heading of the page.
+    * headinglevel - The level of the heading.
 
     Example context (json):
     {
@@ -50,7 +51,8 @@
             "disabled": false,
             "title": null
         },
-        "heading": "Print"
+        "heading": "Print",
+        "headinglevel": 2
     }
 }}
 <div class="container-fluid tertiary-navigation">
@@ -62,4 +64,4 @@
         {{/urlselect}}
     </div>
 </div>
-{{#heading}}<h2>{{heading}}</h2>{{/heading}}
+{{#heading}}<h{{headinglevel}}>{{heading}}</h{{headinglevel}}>{{/heading}}
