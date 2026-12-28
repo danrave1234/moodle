@@ -3699,8 +3699,8 @@ function delete_user(stdClass $user) {
         );
         $delnamesuffix++;
 
-        // No need to use mnethostid here.
-    } while ($DB->record_exists('user', ['username' => $delname]));
+        // Usernames are unique per MNet host. Without the host, some databases have to read the whole user table here.
+    } while ($DB->record_exists('user', ['mnethostid' => $user->mnethostid, 'username' => $delname]));
 
     // Mark internal user record as "deleted".
     $updateuser = new stdClass();
