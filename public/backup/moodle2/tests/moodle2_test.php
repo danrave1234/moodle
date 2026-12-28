@@ -39,6 +39,7 @@ require_once($CFG->libdir . '/completionlib.php');
 #[\PHPUnit\Framework\Attributes\CoversMethod(\restore_move_module_questions_categories::class, 'define_execution')]
 #[\PHPUnit\Framework\Attributes\CoversClass(\backup_xapistate_structure_step::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(\restore_xapistate_structure_step::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(\restore_contentbankcontent_structure_step::class)]
 final class moodle2_test extends \advanced_testcase {
 
     /**
@@ -1188,6 +1189,148 @@ final class moodle2_test extends \advanced_testcase {
 
         $this->assertEquals(4, $DB->count_records('contentbank_content'));
         $this->assertEquals(2, $DB->count_records('contentbank_content', ['contextid' => $newcontext->id]));
+    }
+
+    /**
+     * Test that importing a course again links its activities to the content bank of the target course.
+     */
+    public function test_contentbank_alias_import_twice(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $generator = $this->getDataGenerator();
+        $source = $generator->create_course();
+        $target = $generator->create_course();
+        $this->create_h5pactivity_with_contentbank_alias($source);
+
+        // The first import copies the content and links the new activity to the copy.
+        $this->import_course($source, $target);
+        $cms = get_fast_modinfo($target)->get_instances_of('h5pactivity');
+        $this->assertCount(1, $cms);
+        $cm = reset($cms);
+        $targetcontext = \core\context\course::instance($target->id);
+        $this->assertEquals($targetcontext->id, $this->get_package_reference($cm)['contextid']);
+
+        // Edit the copy. Then delete the activity, but keep the content in the content bank, and import again.
+        $fs = get_file_storage();
+        $files = $fs->get_area_files($targetcontext->id, 'contentbank', 'public', false, 'id', false);
+        $this->assertCount(1, $files);
+        $newfile = $fs->create_file_from_string([
+            'contextid' => $targetcontext->id,
+            'component' => 'phpunit',
+            'filearea' => 'test',
+            'itemid' => 0,
+            'filepath' => '/',
+            'filename' => 'edited.h5p',
+        ], 'Edited in the target course');
+        reset($files)->replace_file_with($newfile);
+        \core_courseformat\formatactions::cm($target)->delete($cm->id);
+        $this->import_course($source, $target);
+        $cms = get_fast_modinfo($target)->get_instances_of('h5pactivity');
+        $this->assertCount(1, $cms);
+        $content = $DB->get_record('contentbank_content', ['contextid' => $targetcontext->id], '*', MUST_EXIST);
+        $reference = $this->get_package_reference(reset($cms));
+        $this->assertEquals($targetcontext->id, $reference['contextid']);
+        $this->assertEquals($content->id, $reference['itemid']);
+
+        // The existing content still has one file, with the changes made in the target course.
+        $files = $fs->get_area_files($targetcontext->id, 'contentbank', 'public', false, 'id', false);
+        $this->assertCount(1, $files);
+        $this->assertEquals('Edited in the target course', reset($files)->get_content());
+    }
+
+    /**
+     * Create an H5P activity whose package is an alias of a new content bank file in the same course.
+     *
+     * @param \stdClass $course
+     * @return \stdClass The activity
+     */
+    protected function create_h5pactivity_with_contentbank_alias(\stdClass $course): \stdClass {
+        global $CFG, $USER;
+        require_once($CFG->dirroot . '/repository/lib.php');
+
+        $generator = $this->getDataGenerator();
+        $contents = $generator->get_plugin_generator('core_contentbank')->generate_contentbank_data(
+            'contenttype_h5p',
+            1,
+            $USER->id,
+            \core\context\course::instance($course->id),
+            true,
+            $CFG->dirroot . '/h5p/tests/fixtures/filltheblanks.h5p',
+        );
+        $file = reset($contents)->get_file();
+
+        $repositories = \repository::get_instances(['type' => 'contentbank']);
+        $draftitemid = file_get_unused_draft_itemid();
+        get_file_storage()->create_file_from_reference([
+            'contextid' => \core\context\user::instance($USER->id)->id,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => $draftitemid,
+            'filepath' => '/',
+            'filename' => $file->get_filename(),
+        ], reset($repositories)->id, \file_storage::pack_reference([
+            'contextid' => $file->get_contextid(),
+            'component' => $file->get_component(),
+            'filearea' => $file->get_filearea(),
+            'itemid' => $file->get_itemid(),
+            'filepath' => $file->get_filepath(),
+            'filename' => $file->get_filename(),
+        ]));
+
+        return $generator->create_module('h5pactivity', ['course' => $course->id, 'packagefile' => $draftitemid]);
+    }
+
+    /**
+     * Import all content of a course into another course.
+     *
+     * @param \stdClass $source
+     * @param \stdClass $target
+     */
+    protected function import_course(\stdClass $source, \stdClass $target): void {
+        global $CFG, $USER;
+
+        // Turn off file logging, otherwise it can't delete the file (Windows).
+        $CFG->backup_file_logger_level = backup::LOG_NONE;
+
+        $bc = new backup_controller(
+            backup::TYPE_1COURSE,
+            $source->id,
+            backup::FORMAT_MOODLE,
+            backup::INTERACTIVE_NO,
+            backup::MODE_IMPORT,
+            $USER->id,
+        );
+        $backupid = $bc->get_backupid();
+        $bc->execute_plan();
+        $bc->destroy();
+
+        $rc = new restore_controller(
+            $backupid,
+            $target->id,
+            backup::INTERACTIVE_NO,
+            backup::MODE_IMPORT,
+            $USER->id,
+            backup::TARGET_EXISTING_ADDING,
+        );
+        $this->assertTrue($rc->execute_precheck());
+        $rc->execute_plan();
+        $rc->destroy();
+    }
+
+    /**
+     * Get the unpacked reference of the package file of an H5P activity.
+     *
+     * @param \cm_info $cm
+     * @return array
+     */
+    protected function get_package_reference(\cm_info $cm): array {
+        $files = get_file_storage()->get_area_files($cm->context->id, 'mod_h5pactivity', 'package', 0, 'id', false);
+        $this->assertCount(1, $files);
+        $file = reset($files);
+        $this->assertTrue($file->is_external_file());
+        return \file_storage::unpack_reference($file->get_reference(), true);
     }
 
     /**
