@@ -2456,6 +2456,36 @@ EOF;
     }
 
     /**
+     * Test that the username of a deleted user only has to be unique on the user's own MNet host.
+     *
+     * @covers ::delete_user
+     */
+    public function test_delete_user_same_username_on_other_host(): void {
+        global $CFG, $DB;
+
+        $this->resetAfterTest();
+
+        $user = $this->getDataGenerator()->create_user(['email' => 'shared@example.com']);
+
+        // Users of another host already have the usernames that the deleted user can get in the next minute.
+        $time = time();
+        $others = [];
+        for ($i = 0; $i < MINSECS; $i++) {
+            $others[] = [
+                'username' => 'shared@example.com.' . ($time + $i),
+                'mnethostid' => $CFG->mnet_localhost_id + 1,
+                'deleted' => 1,
+            ];
+        }
+        $DB->insert_records('user', $others);
+
+        $this->assertTrue(delete_user($user));
+
+        $deleted = $DB->get_record('user', ['id' => $user->id], '*', MUST_EXIST);
+        $this->assertEquals("shared@example.com.{$deleted->timemodified}", $deleted->username);
+    }
+
+    /**
      * Test deletion of user with long username
      */
     public function test_delete_user_long_username(): void {
