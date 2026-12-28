@@ -4422,8 +4422,8 @@ class restore_contentbankcontent_structure_step extends restore_structure_step {
             'instanceid'     => $data->instanceid,
             'timecreated'    => $data->timecreated,
         ];
-        $exists = $DB->record_exists('contentbank_content', $params);
-        if (!$exists) {
+        $newitemid = $DB->get_field('contentbank_content', 'id', $params, IGNORE_MULTIPLE);
+        if (!$newitemid) {
             $params['configdata'] = $data->configdata;
             $params['timemodified'] = time();
 
@@ -4450,8 +4450,10 @@ class restore_contentbankcontent_structure_step extends restore_structure_step {
             }
 
             $newitemid = $DB->insert_record('contentbank_content', $params);
-            $this->set_mapping('contentbank_content', $oldid, $newitemid, true);
         }
+
+        // Map existing content too, so that aliases to its file are linked to this context and not to the original one.
+        $this->set_mapping('contentbank_content', $oldid, $newitemid, true);
     }
 
     /**
