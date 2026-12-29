@@ -6106,10 +6106,25 @@ class restore_process_file_aliases_queue extends restore_execution_step {
                 } else {
                     // This is a reference to some moodle file that was not contained in the backup
                     // file. If we are restoring to the same site, keep the reference untouched
-                    // and restore the alias as is if the referenced file exists.
+                    // and restore the alias as is if the referenced file exists. The exception is
+                    // a file of another course when we are restoring to a different course.
                     if ($this->task->is_samesite()) {
                         if ($fs->file_exists($reference['contextid'], $reference['component'], $reference['filearea'],
                                 $reference['itemid'], $reference['filepath'], $reference['filename'])) {
+                            if ($this->must_copy_referenced_file($reference['contextid'])) {
+                                // Copy the file, so that the courses do not share it.
+                                $sourcefile = $fs->get_file(
+                                    $reference['contextid'],
+                                    $reference['component'],
+                                    $reference['filearea'],
+                                    $reference['itemid'],
+                                    $reference['filepath'],
+                                    $reference['filename'],
+                                );
+                                $fs->create_file_from_storedfile($info->newfile, $sourcefile);
+                                $this->notify_success($info);
+                                continue;
+                            }
                             $reference = file_storage::pack_reference($reference);
                             $fs->create_file_from_reference($info->newfile, $repository->id, $reference);
                             $this->notify_success($info);
@@ -6171,6 +6186,26 @@ class restore_process_file_aliases_queue extends restore_execution_step {
         }
         $progress->end_progress();
         $rs->close();
+    }
+
+    /**
+     * Check if a referenced file must be copied, instead of restoring the alias to it.
+     *
+     * This is the case when we are restoring to a different course and the file belongs to a course other than
+     * the target one. Files of the site, including the site home, can be shared between courses.
+     *
+     * @param int $contextid The context of the referenced file
+     * @return bool
+     */
+    private function must_copy_referenced_file(int $contextid): bool {
+        $targetcourseid = (int) $this->get_courseid();
+        if ((int) $this->task->get_old_courseid() === $targetcourseid) {
+            return false;
+        }
+
+        $context = \core\context::instance_by_id($contextid, IGNORE_MISSING);
+        $coursecontext = $context ? $context->get_course_context(false) : false;
+        return $coursecontext && !in_array((int) $coursecontext->instanceid, [$targetcourseid, (int) SITEID], true);
     }
 
     /**
