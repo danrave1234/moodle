@@ -1189,6 +1189,128 @@ final class moodle2_test extends \advanced_testcase {
     }
 
     /**
+     * Test restoring an activity that uses an alias to a file that is not in the backup.
+     *
+     * @covers \restore_process_file_aliases_queue
+     * @dataProvider restore_alias_to_file_not_in_backup_provider
+     * @param string $type The type of the repository that serves the alias
+     * @param string $location Where the original file is: course, activity, thirdcourse, targetcourse, sitehome or system
+     * @param bool $samecourse Whether the activity is restored in the original course
+     * @param bool $expectalias Whether the restored file is still an alias
+     */
+    public function test_restore_alias_to_file_not_in_backup(
+        string $type,
+        string $location,
+        bool $samecourse,
+        bool $expectalias,
+    ): void {
+        global $CFG, $USER;
+        require_once($CFG->dirroot . '/repository/lib.php');
+
+        $this->resetAfterTest();
+        $this->setAdminUser();
+
+        $generator = $this->getDataGenerator();
+        $course = $generator->create_course();
+        $othercourse = $generator->create_course();
+        $context = match ($location) {
+            'course' => \core\context\course::instance($course->id),
+            'activity' => \core\context\module::instance($generator->create_module('folder', ['course' => $course->id])->cmid),
+            'thirdcourse' => \core\context\course::instance($generator->create_course()->id),
+            'targetcourse' => \core\context\course::instance($othercourse->id),
+            'sitehome' => \core\context\course::instance(SITEID),
+            'system' => \core\context\system::instance(),
+        };
+        [$component, $filearea] = match ($type) {
+            'contentbank' => ['contentbank', 'public'],
+            'coursefiles' => ['course', 'legacy'],
+            'local' => ['mod_folder', 'content'],
+        };
+
+        $fs = get_file_storage();
+        $original = $fs->create_file_from_string([
+            'contextid' => $context->id,
+            'component' => $component,
+            'filearea' => $filearea,
+            'itemid' => 0,
+            'filepath' => '/',
+            'filename' => 'original.txt',
+        ], 'Original content');
+
+        // Create an activity that uses an alias to the original file.
+        \core\plugininfo\repository::enable_plugin($type, 1);
+        $repositories = \repository::get_instances(['type' => $type, 'onlyvisible' => false]);
+        $draftitemid = file_get_unused_draft_itemid();
+        $fs->create_file_from_reference([
+            'contextid' => \core\context\user::instance($USER->id)->id,
+            'component' => 'user',
+            'filearea' => 'draft',
+            'itemid' => $draftitemid,
+            'filepath' => '/',
+            'filename' => 'alias.txt',
+        ], reset($repositories)->id, \file_storage::pack_reference([
+            'contextid' => $original->get_contextid(),
+            'component' => $original->get_component(),
+            'filearea' => $original->get_filearea(),
+            'itemid' => $original->get_itemid(),
+            'filepath' => $original->get_filepath(),
+            'filename' => $original->get_filename(),
+        ]));
+        $resource = $generator->create_module('resource', ['course' => $course->id, 'files' => $draftitemid]);
+
+        $newcmid = $this->duplicate($samecourse ? $course : $othercourse, $resource->cmid);
+
+        $files = $fs->get_area_files(
+            \core\context\module::instance($newcmid)->id,
+            'mod_resource',
+            'content',
+            0,
+            'id',
+            false,
+        );
+        $this->assertCount(1, $files);
+        $file = reset($files);
+        $this->assertEquals('alias.txt', $file->get_filename());
+        $this->assertEquals('Original content', $file->get_content());
+        $this->assertSame($expectalias, $file->is_external_file());
+
+        // Aliases follow the changes in the original file. Copies do not.
+        $newfile = $fs->create_file_from_string([
+            'contextid' => $context->id,
+            'component' => 'phpunit',
+            'filearea' => 'test',
+            'itemid' => 0,
+            'filepath' => '/',
+            'filename' => 'edited.txt',
+        ], 'Edited content');
+        $original->replace_file_with($newfile);
+        $this->assertEquals(
+            $expectalias ? 'Edited content' : 'Original content',
+            $fs->get_file_by_id($file->get_id())->get_content(),
+        );
+    }
+
+    /**
+     * Data provider for {@see test_restore_alias_to_file_not_in_backup()}.
+     *
+     * @return array
+     */
+    public static function restore_alias_to_file_not_in_backup_provider(): array {
+        return [
+            'Content bank file, other course' => ['contentbank', 'course', false, false],
+            'Legacy course file, other course' => ['coursefiles', 'course', false, false],
+            'File of another activity, other course' => ['local', 'activity', false, false],
+            'Content bank file, same course' => ['contentbank', 'course', true, true],
+            'File of another activity, same course' => ['local', 'activity', true, true],
+            'Content bank file of a third course, other course' => ['contentbank', 'thirdcourse', false, false],
+            'Content bank file of a third course, same course' => ['contentbank', 'thirdcourse', true, true],
+            'Content bank file of the target course' => ['contentbank', 'targetcourse', false, true],
+            'Site home file, other course' => ['coursefiles', 'sitehome', false, true],
+            'Site content bank file, other course' => ['contentbank', 'system', false, true],
+        ];
+    }
+
+    /**
      * Test the xAPI state through a backup and restore.
      *
      * @covers \backup_xapistate_structure_step
