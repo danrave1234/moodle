@@ -249,6 +249,23 @@ final class managers_capability_test extends \advanced_testcase {
     }
 
     /**
+     * Test can_override_cutoff.
+     */
+    public function test_can_override_cutoff(): void {
+        $this->resetAfterTest();
+
+        $forum = $this->create_forum();
+        $user = $this->user;
+        $capabilitymanager = $this->managerfactory->get_capability_manager($forum);
+
+        $this->prevent_capability('mod/forum:canoverridecutoff');
+        $this->assertFalse($capabilitymanager->can_override_cutoff($user));
+
+        $this->give_capability('mod/forum:canoverridecutoff');
+        $this->assertTrue($capabilitymanager->can_override_cutoff($user));
+    }
+
+    /**
      * Test can_access_all_groups.
      */
     public function test_can_access_all_groups(): void {

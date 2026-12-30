@@ -366,7 +366,7 @@ class discussion_list {
         $forum = $this->forum;
         $capabilitymanager = $this->capabilitymanager;
 
-        if ($forum->is_cutoff_date_reached()) {
+        if ($forum->is_cutoff_date_reached() && !$capabilitymanager->can_override_cutoff($user)) {
             $notifications[] = (new notification(
                     get_string('cutoffdatereached', 'forum'),
                     notification::NOTIFY_INFO
