@@ -154,6 +154,16 @@ class capability {
     }
 
     /**
+     * Can the user post to this forum after its cut-off date?
+     *
+     * @param stdClass $user The user to check
+     * @return bool
+     */
+    public function can_override_cutoff(stdClass $user): bool {
+        return has_capability('mod/forum:canoverridecutoff', $this->get_context(), $user);
+    }
+
+    /**
      * Can the user access all groups?
      *
      * @param stdClass $user The user to check
